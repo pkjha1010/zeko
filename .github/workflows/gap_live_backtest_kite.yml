@@ -1,0 +1,72 @@
+name: 'GAPLIVE backtest (Kite Connect data)'
+
+# Manual run.  Put gap_live_backtest_kite.py (and live_trades.csv, optional) in the repo root and this file in .github/workflows/.
+# Result: every run is committed into its OWN new folder gap_bt_runs/run_<date_time>/ (REPORT.md, trades.csv, all_setups.csv, trade_minute_prices.csv, skipped.csv, daily.csv, settings.txt), also shown on the run page and attached as the artifact "gap_bt_1m".
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: 'OPTIONAL start date YYYY-MM-DD (blank = one month before the end date)'
+        required: false
+        default: ''
+      end:
+        description: 'OPTIONAL end date YYYY-MM-DD (blank = yesterday)'
+        required: false
+        default: ''
+      months:
+        description: 'Length of the test in months when no start date is given (1 or 3)'
+        required: false
+        default: '1'
+      funds:
+        description: 'Starting funds in rupees'
+        required: false
+        default: '1000000'
+
+permissions:
+  contents: write
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install requests pyotp pandas numpy
+      - name: New results folder for this run
+        run: echo "LB_OUT=gap_bt_runs/kite_run_$(TZ=Asia/Kolkata date +%Y%m%d_%H%M%S)" >> "$GITHUB_ENV"
+      - name: Backtest
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          ZERODHA_USER_ID: ${{ secrets.ZERODHA_USER_ID }}
+          ZERODHA_PASSWORD: ${{ secrets.ZERODHA_PASSWORD }}
+          ZERODHA_TOTP_KEY: ${{ secrets.ZERODHA_TOTP_KEY }}
+          LB_START: ${{ github.event.inputs.start }}
+          LB_END: ${{ github.event.inputs.end }}
+          LB_MONTHS: ${{ github.event.inputs.months }}
+          LB_FUNDS: ${{ github.event.inputs.funds }}
+        run: |
+          python -u gap_live_backtest_kite.py
+          cat "$LB_OUT/REPORT.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit results to the repo folder
+        if: always()
+        run: |
+          if [ -d gap_bt_runs ]; then
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add gap_bt_runs
+            git commit -m "GAP live backtest 1 month results ($LB_OUT)" || echo "nothing to commit"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push || echo "push failed"
+          fi
+      - name: Attach results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gap_bt_kite
+          path: gap_bt_runs/
+          if-no-files-found: ignore
